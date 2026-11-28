@@ -39,6 +39,9 @@ const char MemorySnapShot_fileid[] = "Hatari memorySnapShot.c";
 #include "cycles.h"
 #include "cycInt.h"
 #include "hdc.h"
+#if ENABLE_NETUSBEE
+#include "netusbee.h"
+#endif
 #include "ioMem.h"
 #include "log.h"
 #include "m68000.h"
@@ -377,6 +380,9 @@ void MemorySnapShot_Capture_Do(void)
 		MC146818_MemorySnapShot_Capture(true);
 		HDC_MemorySnapShot_Capture(true);
 		VME_MemorySnapShot_Capture(true);
+#if ENABLE_NETUSBEE
+		NetUSBee_MemorySnapShot_Capture(true);
+#endif
 
 		/* end marker */
 		MemorySnapShot_Store(&magic, sizeof(magic));
@@ -476,6 +482,9 @@ void MemorySnapShot_Restore_Do(void)
 		MC146818_MemorySnapShot_Capture(false);
 		HDC_MemorySnapShot_Capture(false);
 		VME_MemorySnapShot_Capture(false);
+#if ENABLE_NETUSBEE
+		NetUSBee_MemorySnapShot_Capture(false);
+#endif
 
 		/* version string check catches release-to-release
 		 * state changes, bCaptureError catches too short
