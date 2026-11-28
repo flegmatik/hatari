@@ -148,8 +148,9 @@ if(PortMidi_FOUND)
 	set(HAVE_PORTMIDI 1)
 endif(PortMidi_FOUND)
 
-# host networking for the DaynaPORT adapter (hostnet.c): both optional
-if(PKG_CONFIG_FOUND)
+# host networking (hostnet.c): both optional
+option(ENABLE_SLIRP "Use libslirp for user-mode NAT networking" ON)
+if(PKG_CONFIG_FOUND AND ENABLE_SLIRP)
 	pkg_check_modules(SLIRP slirp>=4.1)
 endif()
 if(SLIRP_FOUND)
