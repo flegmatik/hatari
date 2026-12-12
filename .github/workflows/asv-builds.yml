@@ -211,7 +211,7 @@ jobs:
         cat > notes.md <<'NOTES'
         Hatari built from this fork's tt-dev branch: upstream Hatari plus the
         DaynaPORT SCSI/Link ethernet adapter (`--scsi-net <id>=<tap>|slirp|pcap:<if>`),
-        the VME bus and its cards (ET4000, ATW800/2, Riebl-style `--vme-base`),
+        the VME bus and its cards (Nova ET4000 and Nova Mach64, ATW800/2, Riebl-style `--vme-base`),
         the System dialog entries for them, Lightning USB, and the ASV debugging aids.
 
         - Linux x86_64: built on Ubuntu 22.04 with SDL2 linked in and libslirp,
