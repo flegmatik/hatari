@@ -238,7 +238,10 @@ jobs:
         Hatari built from this fork's tt-dev branch: upstream Hatari plus the
         DaynaPORT SCSI/Link ethernet adapter (`--scsi-net <id>=<tap>|slirp|pcap:<if>`),
         the VME bus and its cards (Nova ET4000 and Nova Mach64, ATW800/2, Riebl-style `--vme-base`),
-        the System dialog entries for them, Lightning USB, and the ASV debugging aids.
+        the System dialog entries for them, Lightning USB, the EtherNEC and NetUSBee
+        network cards on the cartridge port (`--netusbee on --nat on`, from Antoni
+        Sawicki's work), a Falcon memory fix that lets the Falcon diagnostic cartridge
+        run, and the ASV debugging aids.
 
         - Linux x86_64: built on Ubuntu 22.04 with SDL2 linked in and libslirp,
           glib and libpng in lib/, so it runs on glibc 2.35 and newer (Ubuntu
