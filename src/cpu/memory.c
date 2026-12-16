@@ -726,6 +726,18 @@ static uae_u32 REGPARAM3 SysMem_bget(uaecptr addr)
 	return STmemory[addr];
 }
 
+/*
+ * Writes to 0-7 (where the ROM's first bytes are seen) give a bus error,
+ * except on a Falcon in STe-compatible bus mode ($FF8007 bit 5 = 0): the
+ * Falcon diagnostic cartridge writes there in that mode before it has
+ * any exception vectors (its address-line test reaches 0x1000000, which
+ * wraps to 0), and checks that the write faults in Falcon bus mode.
+ */
+static inline bool LowMem_WriteFaults(void)
+{
+	return !Config_IsMachineFalcon() || IoMem_IsFalconBusMode();
+}
+
 static void REGPARAM3 SysMem_lput(uaecptr addr, uae_u32 l)
 {
 	uaecptr addr_in = addr;
@@ -733,7 +745,7 @@ static void REGPARAM3 SysMem_lput(uaecptr addr, uae_u32 l)
 	addr -= STmem_start & STmem_mask;
 	addr &= STmem_mask;
 
-	if(addr < 0x8 || (addr < 0x800 && !is_super_access(false)))
+	if ((addr < 0x8 && LowMem_WriteFaults()) || (addr < 0x800 && !is_super_access(false)))
 	{
 		M68000_BusError(addr_in, BUS_ERROR_WRITE, BUS_ERROR_SIZE_LONG, BUS_ERROR_ACCESS_DATA, l);
 		return;
@@ -750,7 +762,7 @@ static void REGPARAM3 SysMem_wput(uaecptr addr, uae_u32 w)
 	addr &= STmem_mask;
 
 	/* Only CPU will trigger bus error if bit S=0, not the blitter */
-	if (addr < 0x8 || (addr < 0x800 && !is_super_access(false)))
+	if ((addr < 0x8 && LowMem_WriteFaults()) || (addr < 0x800 && !is_super_access(false)))
 	{
 		if (BusMode == BUS_MODE_CPU)
 		{
@@ -774,7 +786,7 @@ static void REGPARAM3 SysMem_bput(uaecptr addr, uae_u32 b)
 	addr -= STmem_start & STmem_mask;
 	addr &= STmem_mask;
 
-	if (addr < 0x8 || (addr < 0x800 && !is_super_access(false)))
+	if ((addr < 0x8 && LowMem_WriteFaults()) || (addr < 0x800 && !is_super_access(false)))
 	{
 		M68000_BusError(addr_in, BUS_ERROR_WRITE, BUS_ERROR_SIZE_BYTE, BUS_ERROR_ACCESS_DATA, b);
 		return;
@@ -844,7 +856,7 @@ static void REGPARAM3 SysMem_lput_MMU(uaecptr addr, uae_u32 l)
 	addr -= STmem_start & STmem_mask;
 	addr &= STmem_mask;
 
-	if (addr < 0x8 || (addr < 0x800 && !is_super_access(false)))
+	if ((addr < 0x8 && LowMem_WriteFaults()) || (addr < 0x800 && !is_super_access(false)))
 	{
 		M68000_BusError(addr_in, BUS_ERROR_WRITE, BUS_ERROR_SIZE_LONG, BUS_ERROR_ACCESS_DATA, l);
 		return;
@@ -862,7 +874,7 @@ static void REGPARAM3 SysMem_wput_MMU(uaecptr addr, uae_u32 w)
 	addr &= STmem_mask;
 
 	/* Only CPU will trigger bus error if bit S=0, not the blitter */
-	if (addr < 0x8 || (addr < 0x800 && !is_super_access(false)))
+	if ((addr < 0x8 && LowMem_WriteFaults()) || (addr < 0x800 && !is_super_access(false)))
 	{
 		if ( BusMode == BUS_MODE_CPU )
 		{
@@ -887,7 +899,7 @@ static void REGPARAM3 SysMem_bput_MMU(uaecptr addr, uae_u32 b)
 	addr -= STmem_start & STmem_mask;
 	addr &= STmem_mask;
 
-	if (addr < 0x8 || (addr < 0x800 && !is_super_access(false)))
+	if ((addr < 0x8 && LowMem_WriteFaults()) || (addr < 0x800 && !is_super_access(false)))
 	{
 		M68000_BusError(addr_in, BUS_ERROR_WRITE, BUS_ERROR_SIZE_BYTE, BUS_ERROR_ACCESS_DATA, b);
 		return;
@@ -1654,8 +1666,14 @@ void memory_map_Standard_RAM ( uint32_t MMU_Bank0_Size , uint32_t MMU_Bank1_Size
 	/* Between 0 and 4MB barrier, we default to void space */
 	map_banks_ce(&VoidMem_bank, 0x00, 0x400000 >> 16, 0, CE_MEMBANK_CHIP16, CE_MEMBANK_NOT_CACHABLE);
 
-	/* Space between 4MB barrier and TOS ROM causes a bus error */
-	map_banks_ce(&BusErrMem_bank, 0x400000 >> 16, 0xA0, 0 , CE_MEMBANK_CHIP16, CE_MEMBANK_NOT_CACHABLE);
+	/* Space between 4MB barrier and TOS ROM causes a bus error, except on
+	 * the Falcon: there it is a floating bus like below 4MB (reads give the
+	 * last value on the data bus). The Falcon diagnostic cartridge sizes RAM
+	 * this way, before it has exception vectors. */
+	if (Config_IsMachineFalcon())
+		map_banks_ce(&VoidMem_bank, 0x400000 >> 16, 0xA0, 0 , CE_MEMBANK_CHIP16, CE_MEMBANK_NOT_CACHABLE);
+	else
+		map_banks_ce(&BusErrMem_bank, 0x400000 >> 16, 0xA0, 0 , CE_MEMBANK_CHIP16, CE_MEMBANK_NOT_CACHABLE);
 
 	/* Now map main ST RAM, overwriting the void and bus error regions if necessary */
 	/*  - Map the ST system RAM from 0 to 0x10000 (required for supervisor check between 0x0 and 0x800) */
