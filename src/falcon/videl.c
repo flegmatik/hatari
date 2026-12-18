@@ -388,6 +388,8 @@ void VIDEL_ScreenBase_WriteByte(void)
 		- activate STE palette
 		- sets line width ($ffff8210)
 		- sets video mode in $ffff82c2 (double lines/interlace & cycles/pixel)
+		- if the vertical display window was never programmed, sets
+		  ST-compatible vertical timings (see below)
  */
 void VIDEL_ST_ShiftModeWriteByte(void)
 {
@@ -437,8 +439,14 @@ void VIDEL_ST_ShiftModeWriteByte(void)
 	/* Set video mode ($FFFF82C2) */
 	IoMem_WriteWord(0xff82c2, video_mode);
 
-	/* Hack for Sparrow-TOS (which does not know about Videl registers): */
-	if (TosVersion == 0x207)
+	/* Sparrow-TOS does not know about the Videl timing registers, and
+	 * software that runs before TOS (e.g. the Falcon diagnostic cartridge
+	 * on an RGB/TV monitor) relies on the Videl's state after reset. Hatari
+	 * starts with all timing registers at 0, which displays nothing, so
+	 * give such software ST-compatible vertical timings. Once something
+	 * (TOS, VsetMode) has programmed the display window, leave it alone. */
+	if (TosVersion == 0x207
+	    || (IoMem_ReadWord(0xff82a8) == 0 && IoMem_ReadWord(0xff82aa) == 0))
 	{
 		if (st_shiftMode == 2)  /* Mono? */
 		{
