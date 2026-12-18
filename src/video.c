@@ -3672,6 +3672,10 @@ if ( CycInt_From_Opcode )		/* TEMP : to update CYCLES_COUNTER_VIDEO during an op
 	/* Timer B occurs at END of first visible screen line in Event Count mode */
 	if ( ( nHBL >= nStartHBL ) && ( nHBL < nEndHBL + BlankLines ) && ( ( VerticalOverscan & V_OVERSCAN_NO_DE ) == 0 ) )
 	{
+		/* On Falcon, the video address counter moves on with each displayed line */
+		if ( Config_IsMachineFalcon() )
+			VIDEL_VideoRasterEndLine();
+
 		/* Handle Timer B when using Event Count mode */
 		/* We must ensure that the write to fffa1b to activate timer B was */
 		/* completed before the point where the end of line signal was generated */

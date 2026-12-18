@@ -708,13 +708,24 @@ void VIDEL_RestartVideoCounter(void)
  */
 void VIDEL_VideoRasterHBL(void)
 {
-	int lineoffset = IoMem_ReadWord(0xff820e) & 0x01ff; /* 9 bits */
-	int linewidth = IoMem_ReadWord(0xff8210) & 0x03ff;  /* 10 bits */
-
-	videl.videoRaster += linewidth + lineoffset;
-
 	/* TODO: VFC is incremented every half line, here, we increment it every line */
 	videl.vertFreqCounter++;
+}
+
+/**
+ * Advance the video address counter ($ff8205/07/09) at the end of a
+ * displayed line (called with the display-enable / timer B end-of-line
+ * event).  The counter stays at the screen base through the upper border
+ * and moves on by one line (line width + line offset, both in words) for
+ * each displayed line, so a program that reads it on timer B in event
+ * count mode sees base + n lines, as on a real Falcon.
+ */
+void VIDEL_VideoRasterEndLine(void)
+{
+	int lineoffset = IoMem_ReadWord(0xff820e) & 0x01ff; /* 9 bits, words */
+	int linewidth = IoMem_ReadWord(0xff8210) & 0x03ff;  /* 10 bits, words */
+
+	videl.videoRaster += (linewidth + lineoffset) * 2;
 }
 
 
