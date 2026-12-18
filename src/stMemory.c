@@ -221,6 +221,85 @@ void STMemory_MemorySnapShot_Capture(bool bSave)
 
 
 /**
+ * Set the Falcon memory and monitor configuration register ($FF8006).
+ * Its bits are hardware straps (monitor type, RAM size), not something TOS
+ * sets up, so this is needed whether or not TOS is patched: software that
+ * runs before TOS (e.g. a diagnostic cartridge) reads it too.
+ */
+static void STMemory_SetFalconSysCntrl(void)
+{
+	uint8_t nFalcSysCntrl;
+
+	/* Set the Falcon memory and monitor configuration register:
+
+	         $ffff8006.b [R]  76543210  Monitor-memory
+	                          ||||||||
+	                          |||||||+- RAM Wait Status
+	                          |||||||   0 =  1 Wait (default)
+	                          |||||||   1 =  0 Wait
+	                          ||||||+-- Video Bus size ???
+	                          ||||||    0 = 16 Bit
+	                          ||||||    1 = 32 Bit (default)
+	                          ||||++--- ROM Wait Status
+	                          ||||      00 = Reserved
+	                          ||||      01 =  2 Wait (default)
+	                          ||||      10 =  1 Wait
+	                          ||||      11 =  0 Wait
+	                          ||++----- Falcon Memory
+	                          ||        00 =  1 MB
+	                          ||        01 =  4 MB
+	                          ||        10 = 14 MB
+	                          ||        11 = no boot !
+	                          ++------- Monitor-Typ
+	                                    00 - Monochrome (SM124)
+	                                    01 - Color (SC1224)
+	                                    10 - VGA Color
+	                                    11 - Television
+
+	Bit 1 seems not to be well documented. It's used by TOS at bootup to compute the memory size.
+	After some tests, I get the following RAM values (Bits 5, 4, 1 are involved) :
+
+	00 =  512 Ko	20 = 8192 Ko
+	02 = 1024 Ko	22 = 14366 Ko
+	10 = 2048 Ko	30 = Illegal
+	12 = 4096 Ko	32 = Illegal
+
+	I use these values for Hatari's emulation.
+	I also set the bit 3 and 2 at value 01 are mentioned in the register description.
+	*/
+
+	if (ConfigureParams.Memory.STRamSize_KB == 14*1024)	/* 14 Meg */
+		nFalcSysCntrl = 0x26;
+	else if (ConfigureParams.Memory.STRamSize_KB == 8*1024)	/* 8 Meg */
+		nFalcSysCntrl = 0x24;
+	else if (ConfigureParams.Memory.STRamSize_KB == 4*1024)	/* 4 Meg */
+		nFalcSysCntrl = 0x16;
+	else if (ConfigureParams.Memory.STRamSize_KB == 2*1024)	/* 2 Meg */
+		nFalcSysCntrl = 0x14;
+	else if (ConfigureParams.Memory.STRamSize_KB == 1024)	/* 1 Meg */
+		nFalcSysCntrl = 0x06;
+	else
+		nFalcSysCntrl = 0x04;				/* 512 Ko */
+
+	switch(ConfigureParams.Screen.nMonitorType) {
+		case MONITOR_TYPE_TV:
+			nFalcSysCntrl |= FALCON_MONITOR_TV;
+			break;
+		case MONITOR_TYPE_VGA:
+			nFalcSysCntrl |= FALCON_MONITOR_VGA;
+			break;
+		case MONITOR_TYPE_RGB:
+			nFalcSysCntrl |= FALCON_MONITOR_RGB;
+			break;
+		case MONITOR_TYPE_MONO:
+			nFalcSysCntrl |= FALCON_MONITOR_MONO;
+			break;
+	}
+	STMemory_WriteByte(0xff8006, nFalcSysCntrl);
+}
+
+
+/**
  * Set default memory configuration, connected floppies, memory size and
  * clear the ST-RAM area.
  * As TOS checks hardware for memory size + connected devices on boot-up
@@ -233,7 +312,6 @@ void STMemory_SetDefaultConfig(void)
 	int screensize, limit;
 	int memtop, phystop;
 	uint8_t MMU_Conf_Force;
-	uint8_t nFalcSysCntrl;
 
 	if (bRamTosImage)
 	{
@@ -250,6 +328,9 @@ void STMemory_SetDefaultConfig(void)
 	/* Mirror ROM boot vectors */
 	STMemory_WriteLong(0x00, STMemory_ReadLong(TosAddress));
 	STMemory_WriteLong(0x04, STMemory_ReadLong(TosAddress+4));
+
+	if (Config_IsMachineFalcon())
+		STMemory_SetFalconSysCntrl();
 
 	if (!ConfigureParams.Rom.bPatchTos)
 	{
@@ -390,75 +471,6 @@ void STMemory_SetDefaultConfig(void)
 		IoMem_WriteByte(0xff8001, MMU_Conf_Force);
 	}
 
-	if (Config_IsMachineFalcon())
-	{
-		/* Set the Falcon memory and monitor configuration register:
-
-		         $ffff8006.b [R]  76543210  Monitor-memory
-		                          ||||||||
-		                          |||||||+- RAM Wait Status
-		                          |||||||   0 =  1 Wait (default)
-		                          |||||||   1 =  0 Wait
-		                          ||||||+-- Video Bus size ???
-		                          ||||||    0 = 16 Bit
-		                          ||||||    1 = 32 Bit (default)
-		                          ||||++--- ROM Wait Status
-		                          ||||      00 = Reserved
-		                          ||||      01 =  2 Wait (default)
-		                          ||||      10 =  1 Wait
-		                          ||||      11 =  0 Wait
-		                          ||++----- Falcon Memory
-		                          ||        00 =  1 MB
-		                          ||        01 =  4 MB
-		                          ||        10 = 14 MB
-		                          ||        11 = no boot !
-		                          ++------- Monitor-Typ
-		                                    00 - Monochrome (SM124)
-		                                    01 - Color (SC1224)
-		                                    10 - VGA Color
-		                                    11 - Television
-
-		Bit 1 seems not to be well documented. It's used by TOS at bootup to compute the memory size.
-		After some tests, I get the following RAM values (Bits 5, 4, 1 are involved) :
-
-		00 =  512 Ko	20 = 8192 Ko
-		02 = 1024 Ko	22 = 14366 Ko
-		10 = 2048 Ko	30 = Illegal
-		12 = 4096 Ko	32 = Illegal
-
-		I use these values for Hatari's emulation.
-		I also set the bit 3 and 2 at value 01 are mentioned in the register description.
-		*/
-
-		if (ConfigureParams.Memory.STRamSize_KB == 14*1024)	/* 14 Meg */
-			nFalcSysCntrl = 0x26;
-		else if (ConfigureParams.Memory.STRamSize_KB == 8*1024)	/* 8 Meg */
-			nFalcSysCntrl = 0x24;
-		else if (ConfigureParams.Memory.STRamSize_KB == 4*1024)	/* 4 Meg */
-			nFalcSysCntrl = 0x16;
-		else if (ConfigureParams.Memory.STRamSize_KB == 2*1024)	/* 2 Meg */
-			nFalcSysCntrl = 0x14;
-		else if (ConfigureParams.Memory.STRamSize_KB == 1024)	/* 1 Meg */
-			nFalcSysCntrl = 0x06;
-		else
-			nFalcSysCntrl = 0x04;				/* 512 Ko */
-
-		switch(ConfigureParams.Screen.nMonitorType) {
-			case MONITOR_TYPE_TV:
-				nFalcSysCntrl |= FALCON_MONITOR_TV;
-				break;
-			case MONITOR_TYPE_VGA:
-				nFalcSysCntrl |= FALCON_MONITOR_VGA;
-				break;
-			case MONITOR_TYPE_RGB:
-				nFalcSysCntrl |= FALCON_MONITOR_RGB;
-				break;
-			case MONITOR_TYPE_MONO:
-				nFalcSysCntrl |= FALCON_MONITOR_MONO;
-				break;
-		}
-		STMemory_WriteByte(0xff8006, nFalcSysCntrl);
-	}
 
 	/* Set TOS floppies */
 	STMemory_WriteWord(0x446, nBootDrive);          /* Boot up on A(0) or C(2) */
