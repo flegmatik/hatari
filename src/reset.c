@@ -23,6 +23,7 @@ const char Reset_fileid[] = "Hatari reset.c";
 #include "acia.h"
 #include "ikbd.h"
 #include "ioMem.h"
+#include "log.h"
 #include "cycles.h"
 #include "cycInt.h"
 #include "m68000.h"
@@ -70,6 +71,14 @@ static int Reset_ST(bool bCold)
 			return ret;               /* If we can not load a TOS image, return now! */
 
 		Cart_ResetImage();          /* Load cartridge program into ROM memory. */
+
+		/* An Atari diagnostic cartridge checks the TOS ROM's CRC: Hatari's
+		 * in-memory TOS patches make that test fail on a good image */
+		if (ConfigureParams.Rom.bPatchTos && bUseTos && !bIsEmuTOS
+		    && STMemory_ReadLong(0xfa0000) == 0xfa52235f)
+			Log_Printf(LOG_WARN, "Diagnostic cartridge with a patched TOS: "
+			           "its ROM test will fail; use '--patch-tos off' "
+			           "to test the TOS image as it is.\n");
 
 		/* Video timings can change only on cold boot (wakeup states) */
 		Video_SetTimings ( ConfigureParams.System.nMachineType , ConfigureParams.System.VideoTimingMode );
