@@ -39,6 +39,7 @@ extern void T425_SetShared(uint8_t *mem, uint32_t base, uint32_t size);
  * on any link; with Analyse high, the halted state is kept for a look. */
 extern void T425_SetReset(bool high);
 extern void T425_SetAnalyse(bool high);
+extern void T425_Event(void);		/* the Event pin: one request */
 extern bool T425_Error(void);		/* the Error pin */
 
 /* Run up to cycles processor cycles; returns those used (idle time

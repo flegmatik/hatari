@@ -40,6 +40,7 @@
 #define MEMSTART	0x80000070u
 #define LINK_OUT0	0x80000000u
 #define LINK_IN0	0x80000010u
+#define EVENT_CHAN	0x80000020u		/* the Event channel */
 #define TPTRLOC(p)	( 0x80000024u + 4 * (p) )
 #define INTSAVE_W	0x8000002Cu
 #define INTSAVE_I	0x80000030u
@@ -85,6 +86,7 @@ typedef struct
 	uint8_t halted, reset, analyse;
 	uint8_t error, haltOnError, j0break;
 	uint8_t timersGo, timerOn[2];
+	uint8_t eventPending;		/* EventReq seen, no process took it yet */
 	uint8_t boot, bootLink, bootN;
 	uint8_t bootBuf[8];
 	uint32_t bootAddr, bootLeft;
@@ -613,6 +615,12 @@ static void chan_in(uint32_t len, uint32_t chan, uint32_t ptr)
 	int l = link_in_of(chan);
 
 	T.cyc += 19 + ( len + 3 ) / 2;
+	if (chan == EVENT_CHAN && T.eventPending)
+	{
+		/* an event came before anyone waited: take it, no data moves */
+		T.eventPending = 0;
+		return;
+	}
 	if (l >= 0)
 	{
 		link_t *k = &T.link[l];
@@ -1590,9 +1598,35 @@ static void reset_state(void)
 		wr32(LINK_OUT0 + 4 * l, NOTPROCESS);
 		wr32(LINK_IN0 + 4 * l, NOTPROCESS);
 	}
-	wr32(LINK_IN0 + 16, NOTPROCESS);	/* the Event channel */
+	wr32(EVENT_CHAN, NOTPROCESS);	/* the Event channel */
+	T.eventPending = 0;
 	T.boot = BOOT_WAIT;
 	T.bootN = 0;
+}
+
+/* The Event pin: the process waiting on the Event channel runs again
+ * (an input on it moves no data); with none waiting, the request stays
+ * pending until the next input on the channel, as EventReq does. */
+void T425_Event(void)
+{
+	uint32_t wd, st;
+
+	if (T.reset || T.halted)
+		return;
+	wd = rd32(EVENT_CHAN);
+	if (wd == NOTPROCESS)
+	{
+		T.eventPending = 1;
+		return;
+	}
+	st = rd32(( wd & ~3u ) + S_STATE);
+	if (st == ENABLING || st == WAITING || st == READY)
+	{
+		alt_ready(wd);		/* an ALT with the Event channel as a guard */
+		return;
+	}
+	wr32(EVENT_CHAN, NOTPROCESS);
+	schedule(wd);
 }
 
 void T425_SetReset(bool high)

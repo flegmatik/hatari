@@ -467,6 +467,7 @@ const char Video_fileid[] = "Hatari video.c";
 #include "clocks_timings.h"
 #include "utils.h"
 #include "falcon/nvram.h"
+#include "vme_atw800.h"
 
 
 /* The border's mask allows to keep track of all the border tricks		*/
@@ -5065,6 +5066,10 @@ void Video_InterruptHandler_VBL ( void )
 
 	/* Clear any key presses which are due to be de-bounced (held for one ST frame) */
 	IKBD_DebounceAllKeys();
+
+	/* An ATW800/2 VME card: its VTG starts a frame, its T425 gets the VBL */
+	if (ConfigureParams.System.nVMEType == VME_TYPE_ATW800)
+		ATW800_VBL();
 
 	Video_DrawScreen();
 

@@ -181,6 +181,7 @@ static uint64_t	AtwT425Frac;
 static uint8_t	AtwLinkData;			/* the C011's input data register */
 static uint8_t	AtwLinkIntEn[2];		/* its interrupt enables (not wired) */
 static bool	bAtwT425;
+static uint32_t	AtwT425Ctrl;			/* 0x40002300: bit 0 = VBL to the Event pin */
 
 static void AtwUpdateSize ( void )
 {
@@ -298,6 +299,8 @@ static uint32_t AtwT425Read ( uint32_t addr, int size )
 		int reg = ( off - 0x1000 ) >> 2;
 		w = reg == VTG_MEM_REG ? AtwMemReg : AtwVtg[reg];
 	}
+	else if ( off - 0x2300 < 4 )
+		w = AtwT425Ctrl;
 	else
 	{
 		LOG_TRACE(TRACE_VME, "vme atw t425 rd $%08x: nothing there\n", addr);
@@ -318,6 +321,17 @@ static void AtwT425Write ( uint32_t addr, uint32_t val, int size )
 	{
 		int reg = ( off - 0x1000 ) >> 2;
 		pw = reg == VTG_MEM_REG ? &AtwMemReg : &AtwVtg[reg];
+	}
+	else if ( off - 0x2300 < 4 )
+	{
+		/* the interrupt control (VGA.OCC: 3 = "Enable VBL"); bit 0 sends
+		 * every VBL to the T425's Event pin. Only bit 0 is modelled. */
+		if ( size == 4 )
+			AtwT425Ctrl = val;
+		else
+			AtwT425Ctrl = ( AtwT425Ctrl & ~( 0xffu << sh ) ) | ( ( val & 0xffu ) << sh );
+		LOG_TRACE(TRACE_VME, "vme atw t425 ctrl=0x%x\n", AtwT425Ctrl);
+		return;
 	}
 	else
 	{
@@ -406,6 +420,25 @@ static void AtwLinkWrite ( int reg, uint8_t val )
 }
 
 
+/**
+ * Once per Atari VBL (the card's own frame rate is not modelled): the
+ * VTG starts a new frame. It takes the display start again, so a page
+ * flip written while it runs shows from the next frame on, and, with
+ * the T425's VBL interrupt on, raises the Event pin.
+ */
+void	ATW800_VBL ( void )
+{
+	if ( AtwVtg[VTG_CTRL] & VTG_CTRL_ENABLE )
+		AtwVbase = ( (uint32_t)( AtwVtg[VTG_VMEM_HI] & 0x7f ) << 16 )
+		           | AtwVtg[VTG_VMEM_LO];
+	if ( bAtwT425 && ( AtwT425Ctrl & 1 ) )
+	{
+		AtwT425Sync ();
+		T425_Event ();
+	}
+}
+
+
 void	ATW800_Init ( void )
 {
 	if ( !pAtwVram )
@@ -452,6 +485,7 @@ void	ATW800_Reset ( bool bCold )
 		memset ( AtwLut, 0, sizeof(AtwLut) );
 		memset ( AtwLutT, 0, sizeof(AtwLutT) );
 		AtwMemReg = 0;
+		AtwT425Ctrl = 0;
 		AtwUpdateSize ();
 		if ( pAtwVram )
 			memset ( pAtwVram, 0, ATW_VRAM_ALLOC );
