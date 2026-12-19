@@ -20,7 +20,8 @@
   memory), the card's video memory at 0x80600000, the transputer's own
   LUT at 0x40000000 (a word per entry, RGB565 in the low half, chosen by
   VTG control bit 6), the FPGA info string at 0x40000400 and the VTG
-  registers at 0x40001000 (a word per register). Its link 0 is the FPGA
+  registers at 0x40001000 (a word per register), the 2D blitter
+  ("COPY2D", firmware 1.07+) at 0x40001040 (see AtwT2dWrite). Its link 0 is the FPGA
   link below; links 1-3 lead nowhere (on a real card link 3 can reach
   the TRAM slots).
 
@@ -219,17 +220,13 @@ static int16_t AtwBlitWord ( int off )
  * The real engine runs asynchronously (the CPU is not held off; drivers
  * wait on the busy bit); here it completes at once.
  */
-static void ATW800_DoBlit ( void )
+static void AtwBlitRun ( uint32_t src, uint32_t dst, int32_t sstride, int32_t dstride,
+                         uint16_t width, uint16_t rows, uint16_t cmd )
 {
-	uint32_t src = AtwBlitLong ( 0x00 ) & ATW_VRAM_MASK;
-	uint32_t dst = AtwBlitLong ( 0x04 ) & ATW_VRAM_MASK;
-	int32_t sstride = AtwBlitWord ( 0x08 );
-	int32_t dstride = AtwBlitWord ( 0x0A );
-	uint16_t width  = (uint16_t)AtwBlitWord ( 0x0C );
-	uint16_t rows   = (uint16_t)AtwBlitWord ( 0x0E );
-	uint16_t cmd    = (uint16_t)AtwBlitWord ( 0x10 );
 	uint16_t y, x;
 
+	src &= ATW_VRAM_MASK;
+	dst &= ATW_VRAM_MASK;
 	LOG_TRACE(TRACE_VME, "vme atw blit run cmd=0x%04x src=$%06x dst=$%06x sstr=%d dstr=%d w=%u h=%u\n",
 	          cmd, src, dst, sstride, dstride, width, rows);
 
@@ -249,6 +246,94 @@ static void ATW800_DoBlit ( void )
 			src = ( src + sstride ) & ATW_VRAM_MASK;
 			dst = ( dst + dstride ) & ATW_VRAM_MASK;
 		}
+}
+
+static void ATW800_DoBlit ( void )
+{
+	AtwBlitRun ( AtwBlitLong ( 0x00 ), AtwBlitLong ( 0x04 ),
+	             AtwBlitWord ( 0x08 ), AtwBlitWord ( 0x0A ),
+	             (uint16_t)AtwBlitWord ( 0x0C ), (uint16_t)AtwBlitWord ( 0x0E ),
+	             (uint16_t)AtwBlitWord ( 0x10 ) );
+}
+
+/*
+ * The same engine seen from the T425 ("COPY2D", firmware 1.07+; atwinfo.h
+ * and the Helios atw_gfx.h of the basepack 2026-02-27): ten 32-bit-spaced
+ * registers from 0x40001040, the low 16 bits of each used:
+ *   0 SRC_H  1 SRC_L  2 DST_H  3 DST_L    addresses (VRAM offsets; T-side
+ *            addresses from 0x80600000 are taken as well)
+ *   4 SRC_STRIDE  5 DST_STRIDE            12-bit signed
+ *   6 WIDTH (bytes)  7 HEIGHT (rows)      15-bit unsigned
+ *   8 CTRL   write: bit 0 = start, bit 1 = direction (1 = reverse);
+ *            read: bit 0 = running
+ *   9 MPAGE  3-bit memory page register (meaning unknown: stored, ignored)
+ * Per atw_gfx.h the status bit reads in bit 0 anywhere from 0x40001000;
+ * here the range 0x40001040..0x400017FF returns it (the VTG registers
+ * below keep reading back their values, which the existing software uses).
+ *
+ * ASSUMED, not documented for the T side: CTRL bit 2 = fill, as on the
+ * 68k side (verified there on a V0205); copy is documented.
+ *
+ * Timing model: the blit's memory effect is immediate, but the engine
+ * reports busy for width*rows bytes at ATW_BLIT_BPS (the copy rate
+ * measured from the 68k side), counted in T425 cycles, so a T425 that
+ * polls the status pays for the transfer and one that works on in the
+ * meantime does not. Per-row overhead is not measured: narrow blits
+ * (e.g. 1-byte columns) are modelled optimistically.
+ */
+#define ATW_T2D_OFF	0x1040
+#define ATW_T2D_END	0x1800
+#define ATW_T2D_REGS	10
+#define ATW_BLIT_BPS	38000000ULL	/* bytes/s, measured copy rate (68k side) */
+
+static uint32_t	AtwT2d[ATW_T2D_REGS];
+static uint64_t	AtwT2dBusyUntil;	/* in T425 cycles */
+static bool	bAtwT2dMpageWarned;
+
+static bool AtwT2dBusy ( void )
+{
+	return T425_Cycles () < AtwT2dBusyUntil;
+}
+
+static void AtwT2dStart ( void )
+{
+	uint32_t src = ( AtwT2d[0] & 0xffff ) << 16 | ( AtwT2d[1] & 0xffff );
+	uint32_t dst = ( AtwT2d[2] & 0xffff ) << 16 | ( AtwT2d[3] & 0xffff );
+	int32_t sstride = (int32_t)( AtwT2d[4] << 20 ) >> 20;
+	int32_t dstride = (int32_t)( AtwT2d[5] << 20 ) >> 20;
+	uint16_t width = AtwT2d[6] & 0x7fff;
+	uint16_t rows = AtwT2d[7] & 0x7fff;
+	uint16_t cmd = AtwT2d[8] & 7;
+	uint64_t now = T425_Cycles (), bytes = (uint64_t)width * rows;
+
+	if ( src >= ATW_T425_VRAM )
+		src -= ATW_T425_VRAM;
+	if ( dst >= ATW_T425_VRAM )
+		dst -= ATW_T425_VRAM;
+	if ( ( AtwT2d[9] & 7 ) && !bAtwT2dMpageWarned )
+	{
+		Log_Printf ( LOG_WARN, "ATW800: T425 blit with MPAGE=%u, not modelled\n", AtwT2d[9] & 7 );
+		bAtwT2dMpageWarned = true;
+	}
+	if ( now < AtwT2dBusyUntil )
+		LOG_TRACE(TRACE_VME, "vme atw t425 blit started while busy\n");
+	AtwBlitRun ( src, dst, sstride, dstride, width, rows, cmd );
+	AtwT2dBusyUntil = ( now > AtwT2dBusyUntil ? now : AtwT2dBusyUntil )
+	                + ( bytes * ATW_T425_MHZ * 1000000ULL + ATW_BLIT_BPS - 1 ) / ATW_BLIT_BPS;
+}
+
+static void AtwT2dWrite ( uint32_t off, uint32_t val, int size )
+{
+	int reg = ( off - ATW_T2D_OFF ) >> 2, sh = 8 * ( off & 3 );
+
+	if ( reg >= ATW_T2D_REGS )
+		return;
+	if ( size == 4 )
+		AtwT2d[reg] = val;
+	else
+		AtwT2d[reg] = ( AtwT2d[reg] & ~( 0xffu << sh ) ) | ( ( val & 0xffu ) << sh );
+	if ( reg == 8 && ( AtwT2d[8] & 1 ) && ( size == 4 || sh == 0 ) )
+		AtwT2dStart ();
 }
 
 static bool	bAtwPalDirty;
@@ -299,6 +384,8 @@ static uint32_t AtwT425Read ( uint32_t addr, int size )
 		int reg = ( off - 0x1000 ) >> 2;
 		w = reg == VTG_MEM_REG ? AtwMemReg : AtwVtg[reg];
 	}
+	else if ( off - ATW_T2D_OFF < ATW_T2D_END - ATW_T2D_OFF )
+		w = AtwT2dBusy () ? 1 : 0;	/* the blitter's status */
 	else if ( off - 0x2300 < 4 )
 		w = AtwT425Ctrl;
 	else
@@ -321,6 +408,11 @@ static void AtwT425Write ( uint32_t addr, uint32_t val, int size )
 	{
 		int reg = ( off - 0x1000 ) >> 2;
 		pw = reg == VTG_MEM_REG ? &AtwMemReg : &AtwVtg[reg];
+	}
+	else if ( off - ATW_T2D_OFF < ATW_T2D_END - ATW_T2D_OFF )
+	{
+		AtwT2dWrite ( off, val, size );
+		return;
 	}
 	else if ( off - 0x2300 < 4 )
 	{
@@ -503,6 +595,8 @@ void	ATW800_Reset ( bool bCold )
 	}
 	/* CycInt_Reset() has just dropped the catch-up timer */
 	AtwT425Clock = Cycles_GetClockCounterImmediate ();
+	memset ( AtwT2d, 0, sizeof ( AtwT2d ) );
+	AtwT2dBusyUntil = 0;
 	if ( bAtwT425 )
 		CycInt_AddRelativeInterrupt ( ATW_T425_PERIOD, INT_CPU_CYCLE, INTERRUPT_VME_T425 );
 }
